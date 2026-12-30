@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Mr. White</title>
+<meta name="description" content="Mr. White, a live party word game for 3 to 12 people, also known as Undercover or Imposter. One person hosts, the others join from a link, QR code or game code on their own phones. Everyone gets a secret word except Mr. White, then the group gives clues, votes someone out and keeps score. Bold red poster look with faceless figures in bowler hats.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta property="og:title" content="Mr. White">
+<meta property="og:description" content="Tap to join the game. No account needed.">
+<meta name="theme-color" content="#c4261d">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Karla:wght@400;700&display=swap">
+<style>
+:root{--red:#c4261d;--deep:#8f1610;--ink:#1c0b09;--pale:#ffd9d2;--white:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--red);color:var(--white);color-scheme:light;font:17px/1.45 Karla,system-ui,sans-serif;overflow-x:clip}
+#app{min-height:100%;max-width:560px;margin:auto;padding:20px 20px 32px;display:flex;flex-direction:column;gap:18px}
+h1,h2,.word{font-family:"Bowlby One",Impact,sans-serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance;overflow-wrap:anywhere}
+h1{font-size:clamp(38px,12vw,52px)}h2{font-size:clamp(28px,8vw,36px)}h3{margin:0;font-size:17px}
+p{margin:0}.soft{color:var(--pale)}
+.poster{position:relative;margin:-20px -20px 0;height:min(46vh,380px);overflow:hidden;background:var(--deep)}
+.poster svg{position:absolute;inset:0;width:100%;height:100%}
+button,input{font:inherit;color:inherit;border:0;border-radius:12px;min-height:48px}
+button{cursor:pointer;background:var(--deep);padding:10px 18px;font-weight:700;text-align:center}
+button.main{background:var(--white);color:var(--ink);min-height:56px;font-size:19px;width:100%}
+button.line{background:none;box-shadow:inset 0 0 0 2px var(--pale)}
+button.text{background:none;text-decoration:underline;text-underline-offset:4px;padding:10px 4px;font-weight:400}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+input{background:var(--white);color:var(--ink);padding:10px 16px;width:100%}input::placeholder{color:#7a5a56}
+label{display:grid;gap:6px;font-weight:700}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row>input{flex:1}.sp{flex:1}
+.stack{display:grid;gap:10px}
+.people{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:12px 8px}
+.who{text-align:center;font-size:15px;line-height:1.2;position:relative;background:none;padding:6px 2px;border-radius:14px;font-weight:700;overflow-wrap:anywhere}
+.who svg{width:72px;height:72px;display:block;margin:0 auto 4px}
+.who small{display:block;font-size:13px;font-weight:400;color:var(--pale)}
+.who.out{opacity:.5}.who.now{background:var(--deep)}
+button.who:hover{background:var(--deep)}.who.x small{text-decoration:underline}
+.card{background:var(--white);color:var(--ink);border-radius:18px;padding:26px 20px;text-align:center;display:grid;gap:12px;justify-items:center}
+.card .word{font-size:clamp(32px,11vw,48px)}.card p{max-width:34ch}.card svg{width:130px;height:130px}
+.qr{width:min(200px,60vw)}.card .qr svg{width:100%;height:auto;display:block}.invite{padding:20px}.invite .word{letter-spacing:.08em}
+.card button{background:var(--ink);color:var(--white);width:100%}
+.step{display:grid;grid-template-columns:1fr 48px 34px 48px;align-items:center;text-align:center}.step span:first-child{text-align:left}
+.step button{padding:0;font-size:22px}.step b{font-size:20px}
+.list{display:grid}.list>div{display:flex;gap:12px;padding:9px 0;border-top:1px solid #ffffff40;align-items:baseline}.list b{flex:0 0 34%;overflow-wrap:anywhere}.list span{flex:1;overflow-wrap:anywhere}
+.note{background:var(--deep);border-radius:12px;padding:12px 16px}
+.foot{margin-top:auto;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+ol{margin:0;padding-left:22px;display:grid;gap:10px}
+@media(min-width:900px){#app.home{max-width:1080px;display:grid;grid-template-columns:1fr 1fr;padding:0 32px 0 0;gap:56px;align-items:center}.home .poster{margin:0;height:100%;min-height:100vh}}
+</style></head><body>
+<main id="app"><h1>Mr. White</h1><p>Setting the table…</p></main>
+<script src="vendor/mqtt-5.17.0.min.js"></script>
+<script src="vendor/qrcode-2.0.4.js"></script>
+<script src="net.js"></script>
+<script src="words.js"></script>
+<script>
+{
+/* ---------- words: [civilians, undercover], swapped at random ---------- */
+const PAIRS=Object.values(window.MW_WORDS).flatMap(t=>t.split('|').map(x=>x.split('/')));
+const PTS={c:2,w:6,u:10},ROLE={c:'Civilian',u:'Undercover',w:'Mr. White'},MAX=12;
+const HUES=['#f2a93b','#2f7fb8','#f28ba8','#3a3f8f','#e8dcc0','#38a3a0','#6b3f2a','#9db4ff','#ffd84d','#7d8a92','#b5548e','#1c0b09'];
+
+/* ---------- helpers ---------- */
+const $=i=>document.getElementById(i),app=$('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const clean=(s,n)=>[...String(s??'').replace(/\p{C}/gu,'').replace(/\s+/g,' ').trim()].slice(0,n).join('');
+const rid=()=>Math.random().toString(36).slice(2,8);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const copy=o=>JSON.parse(JSON.stringify(o));
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('mw-'+k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem('mw-'+k,JSON.stringify(v))}catch{}};
+const names=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a.at(-1);
+
+/* ---------- this device ---------- */
+let dev=load('dev');if(!dev){dev=rid()+rid();save('dev',dev)}
+let room=null,roomState='wait';
+let me={game:null,players:[],in:{}};   // what this phone tells the others
+let g=null;                            // the game: owned by the host's phone, mirrored elsewhere
+let hosting=false,hostDev=null,hostSeen=0,used=load('usedwords',[]),scores={};
+let view='',peek=null,draft={},confirmEnd=false;
+let savedCode=null;
+{const s=load('session');if(s&&Date.now()-s.t<6*36e5){me=s.me;g=s.g;hosting=s.hosting;hostDev=s.hostDev;savedCode=s.code||null;scores=s.scores||{};hostSeen=Date.now()}}
+const persist=()=>save('session',{t:Date.now(),me,g,hosting,hostDev,scores,code});
+
+/* ---------- live sync: each phone publishes its own state, the host's phone runs the game ---------- */
+function devices(){
+  const m=new Map();
+  if(room)for(const p of room.peers()){
+    const d=p.presence?.mw;
+    if(p.sameTab||p.kind==='agent'||!d||typeof d!=='object'||typeof d.dev!=='string'||d.dev===dev)continue;
+    const o=m.get(d.dev);if(!o||p.updatedAt>=o.at)m.set(d.dev,{at:p.updatedAt,...d});
+  }
+  return m;
+}
+let lastSent='';
+const NET=window.mwNet||null;              // set on the website; absent in the Claude artifact
+const known=new Map();                    // host only: last word from each phone, so a locked phone keeps its vote
+let code=null;                            // website only: the game code in the link
+const cleanCode=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+const newCode=()=>[...crypto.getRandomValues(new Uint8Array(6))].map(b=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[b%31]).join('');
+const link=()=>location.href.split('#')[0]+'#'+code;
+function publish(){
+  persist();if(!room)return;
+  const o=copy({dev,game:me.game,players:me.players,in:me.in,g:hosting?g:null});
+  const size=()=>new TextEncoder().encode(JSON.stringify({mw:o})).length;
+  while(o.g?.clues?.length>1&&size()>3900)o.g.clues.shift();
+  const s=JSON.stringify(o);if(s===lastSent)return;lastSent=s;
+  room.presence({mw:o}).catch(()=>{lastSent=''});
+}
+function sync(){
+  const ds=devices();
+  if(hosting){
+    const now=Date.now();
+    for(const [d,o] of ds)known.set(d,{...o,seen:now});
+    for(const [d,o] of known)if(g.ph==='lobby'&&now-o.seen>90000)known.delete(d);
+    hostStep(known);publish()}
+  else if(me.game){
+    const h=ds.get(hostDev);
+    if(h){hostSeen=Date.now();
+      if(h.g&&h.g.id===me.game&&Array.isArray(h.g.players)){g=copy(h.g);persist()}
+      else{leave();view='closed'}}
+  }
+  render(ds);
+}
+
+/* ---------- host: the rules ---------- */
+const living=()=>g.players.filter(p=>p.a);
+const P=i=>g.players.find(p=>p.i===i);
+const key=()=>[g.no,g.rd,g.tie].join('.');
+const suggest=n=>n<5?[0,1]:n<7?[1,1]:n<10?[2,1]:[3,1];
+const maxBad=n=>Math.max(1,Math.ceil(n/2)-1);          // civilians always start in the majority
+function hostStep(ds){
+  const src=[[dev,me],...[...ds].filter(([,d])=>d.game===g.id)];
+  if(g.ph==='lobby'){
+    const seen=new Set(),ps=[];
+    for(const [d,o] of src)for(const p of Array.isArray(o.players)?o.players:[]){
+      const i=String(p?.i??''),n=clean(p?.n,14);
+      if(!/^[a-z0-9]{1,8}$/.test(i)||!n||seen.has(i)||ps.length>=MAX||g.kick.includes(i))continue;
+      seen.add(i);ps.push({i,n,d,s:scores[i]||0,a:1});
+    }
+    const old=g.players.map(p=>p.i),at=i=>{const k=old.indexOf(i);return k<0?99:k};
+    g.players=ps.sort((a,b)=>at(a.i)-at(b.i));
+    const n=ps.length,m=maxBad(n);
+    if(!g.own)[g.u,g.w]=suggest(n);
+    if(n>=3){g.w=Math.min(g.w,m);g.u=Math.min(g.u,m-g.w);if(!g.u&&!g.w)g.w=1}
+    return;
+  }
+  const says=(i,f)=>{const p=P(i),o=p&&(p.d===dev?me:ds.get(p.d));return o&&o.game===g.id?o.in?.[f]?.[i]:null};
+  for(let k=0;k<40;k++){const was=JSON.stringify(g);advance(says);if(JSON.stringify(g)===was)break}
+}
+function advance(says){
+  if(g.ph==='word'){
+    g.ok=g.players.filter(p=>says(p.i,'ack')===g.no).map(p=>p.i);
+    if(g.ok.length===g.players.length)newRound();
+  }else if(g.ph==='clue'){
+    const c=says(g.q[g.t],'clue');
+    if(Array.isArray(c)&&c[0]===key())putClue(clean(c[1],40));
+  }else if(g.ph==='vote'){
+    const v={};
+    for(const i of voters()){const x=says(i,'vote');if(Array.isArray(x)&&x[0]===key()&&x[1]!==i&&g.cand.includes(x[1]))v[i]=x[1]}
+    ballots=v;g.ok=Object.keys(v);
+    if(g.ok.length===voters().length)count();
+  }else if(g.ph==='guess'){
+    const x=says(g.out,'guess');
+    if(Array.isArray(x)&&x[0]===key())judge(clean(x[1],40));
+  }
+}
+let ballots={};
+const voters=()=>{const l=living().map(p=>p.i),r=l.filter(i=>!g.cand.includes(i));return g.tie&&r.length?r:l};
+function deal(){
+  if(used.length>=PAIRS.length)used=[];
+  let k;do k=pick(PAIRS);while(used.includes(k[0]));
+  used.push(k[0]);save('usedwords',used);
+  const w=[...k];if(Math.random()<.5)w.reverse();
+  const bag=g.players.map((_,i)=>i<g.w?'w':i<g.w+g.u?'u':'c');
+  for(let i=bag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[bag[i],bag[j]]=[bag[j],bag[i]]}
+  g.players.forEach((p,i)=>{p.r=bag[i];p.a=1});
+  Object.assign(g,{no:g.no+1,ph:'word',wc:w[0],wu:w[1],rd:0,tie:0,ok:[],clues:[],q:[],t:0,cand:[],votes:{},out:null,guess:null,win:null,first:null});
+}
+function newRound(){
+  g.rd++;g.tie=0;g.out=null;g.guess=null;g.votes={};g.cand=living().map(p=>p.i);
+  const n=g.players.length;let s;
+  if(!g.first)s=g.players.indexOf(pick(g.players.filter(p=>p.r!=='w')));
+  else{s=g.players.indexOf(P(g.first));do s=(s+1)%n;while(!g.players[s].a||g.players[s].r==='w')}
+  g.first=g.players[s].i;
+  g.q=[...g.players.slice(s),...g.players.slice(0,s)].filter(p=>p.a).map(p=>p.i);
+  g.t=0;g.ph='clue';g.clues=[...g.clues,{l:'Round '+g.rd,c:[]}].slice(-3);
+}
+function putClue(x){g.clues.at(-1).c.push([g.q[g.t],x]);if(++g.t>=g.q.length){g.ph='vote';g.ok=[];ballots={}}}
+function count(){
+  const t={};for(const x of Object.values(ballots))t[x]=(t[x]||0)+1;
+  const top=Math.max(0,...Object.values(t)),tied=g.cand.filter(i=>top&&t[i]===top);
+  g.votes=ballots;ballots={};g.ok=[];
+  if(tied.length===1){g.out=tied[0];P(g.out).a=0;if(P(g.out).r==='w'){g.ph='guess';return}g.ph='reveal';settle()}
+  else if(tied.length>1&&!g.tie){g.tie=1;g.cand=tied;g.q=g.q.filter(i=>tied.includes(i));g.t=0;g.ph='clue';g.clues=[...g.clues,{l:'Tie-break',c:[]}].slice(-3)}
+  else{g.out=null;g.ph='reveal'}
+}
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu,'').replace(/^(the|an?(?=.{4}))/,'');
+function near(a,b){a=norm(a);b=norm(b);if(a===b||a===b+'s'||a+'s'===b)return true;if(b.length<5||Math.abs(a.length-b.length)>1)return false;
+  let i=0;while(i<a.length&&a[i]===b[i])i++;const x=a.slice(i),y=b.slice(i);
+  return x.slice(1)===y.slice(1)||x.slice(1)===y||x===y.slice(1)||(x[0]===y[1]&&x[1]===y[0]&&x.slice(2)===y.slice(2))}
+function judge(x){
+  const good=!!x&&norm(x)!==''&&norm(x)!==norm(g.wu)&&near(x,g.wc);
+  g.guess=[x,good?1:0];g.ph='reveal';
+  if(good)finish('w');else settle();
+}
+function settle(){const l=living(),c=l.filter(p=>p.r==='c').length;if(c===l.length)finish('c');else if(c<=1)finish('i')}
+function finish(win){
+  g.win=win;
+  for(const p of g.players){const won=win==='c'?p.r==='c':win==='i'?p.r!=='c':p.i===g.out;p.g=won?PTS[p.r]:0;p.s+=p.g;scores[p.i]=p.s}
+}
+function skip(){
+  if(g.ph==='word')newRound();else if(g.ph==='clue')putClue('');
+  else if(g.ph==='vote')count();else if(g.ph==='guess')judge('');
+}
+
+/* ---------- actions ---------- */
+const mine=()=>g?g.players.filter(p=>p.d===dev):[];
+const say=(f,i,v)=>{me.in[f]={...(me.in[f]||{}),[i]:v}};
+function leave(){me={game:null,players:[],in:{}};g=null;hosting=false;hostDev=null;peek=null;confirmEnd=false}
+function myName(){const n=clean($('name')?.value,14);if(!n){$('name')?.focus();view='needname';return null}save('name',n);return n}
+const act={
+  host(){const n=myName();if(!n)return;view='';scores={};me={game:rid(),players:[{i:rid(),n}],in:{}};hosting=true;hostDev=dev;known.clear();
+    g={id:me.game,by:n,no:0,ph:'lobby',players:[],kick:[],own:0,u:0,w:1};
+    if(NET)go(newCode())},
+  code(){const c=cleanCode($('code').value);if(c.length<6){view='badcode';return}view='';go(c)},
+  share(){if(navigator.share)navigator.share({title:'Mr. White',text:'Join my Mr. White game',url:link()}).catch(()=>{});else act.copy()},
+  copy(){navigator.clipboard?.writeText(link()).then(()=>{copied=true;render();setTimeout(()=>{copied=false;render()},2000)},()=>{})},
+  join(v){const n=myName();if(!n)return;const [d,id]=v.split(' ');view='';me={game:id,players:[{i:rid(),n}],in:{}};hosting=false;hostDev=d;hostSeen=Date.now();g=null},
+  add(){const n=clean($('extra').value,14);if(!n)return;me.players.push({i:rid(),n});draft.extra='';$('extra').value=''},
+  drop(i){if(me.players.some(p=>p.i===i))me.players=me.players.filter(p=>p.i!==i);else if(hosting)g.kick.push(i)},
+  set(v){const [k,d]=v.split(' ');g.own=1;const m=maxBad(g.players.length),o=k==='u'?'w':'u';
+    g[k]=Math.max(0,Math.min(m,g[k]+ +d));if(g.u+g.w>m)g[o]=m-g[k];if(!g.u&&!g.w)g[o]=1},
+  start(){g.kick=[];deal()},
+  peek(i){peek=i},hide(){peek=null},
+  ack(i){say('ack',i,g.no);peek=null},
+  clue(i){say('clue',i,[key(),clean($('clue').value,40)]);draft.clue='';$('clue').value=''},
+  vote(v){const [i,x]=v.split(' ');say('vote',i,[key(),x])},
+  guess(i){const x=clean($('guess').value,40);if(!x)return;say('guess',i,[key(),x]);draft.guess='';$('guess').value=''},
+  next(){newRound()},skip(){skip()},
+  again(){me.in={};g.ph='lobby';g.win=null;g.wc=g.wu=null},
+  rules(){view='rules';scrollTo(0,0)},back(){view=''},
+  ask(){confirmEnd=true},stay(){confirmEnd=false},quit(){leave();view=''}
+};
+let copied=false,lock=null;
+async function awake(){                    // keep the screen on during a game, where the browser allows it
+  if(!me.game||lock||document.visibilityState!=='visible')return;
+  try{lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null})}catch{lock=null}
+}
+document.addEventListener('visibilitychange',()=>{awake();sync()});
+app.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;act[b.dataset.a](b.dataset.v);publish();sync();awake()});
+app.addEventListener('submit',e=>{e.preventDefault();e.target.querySelector('[data-a]')?.click()});
+app.addEventListener('input',e=>{draft[e.target.id]=e.target.value});
+
+/* ---------- drawing ---------- */
+const fig=(suit,o={})=>`<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M8 100C8 74 24 66 50 66s42 8 42 34z" fill="${suit}"/><path d="M66 68c17 4 26 13 26 32H70z" fill="#000" opacity=".16"/><path d="M39 66l11 26 11-26-11-5z" fill="${o.white?'#e9dedb':'#fff'}"/><path d="M46 70h8l-2 6 3 15-5 6-5-6 3-15z" fill="#1c0b09"/><ellipse cx="50" cy="47" rx="19" ry="22" fill="${o.white?'#fff':'#f6cfb4'}"/><path d="M56 26c9 5 13 12 13 21 0 12-8 22-19 22 8-6 12-26 6-43z" fill="#000" opacity=".1"/>${o.white?'':'<path d="M42 48v4M58 48v4" stroke="#1c0b09" stroke-width="3.4" stroke-linecap="round"/><path d="M44 59q6 4 12 0" stroke="#1c0b09" stroke-width="2.4" fill="none" stroke-linecap="round"/>'}<path d="M29 32c0-18 8-26 21-26s21 8 21 26z" fill="${o.white?'#fff':suit}"/><path d="M58 8c9 4 13 12 13 24H60z" fill="#000" opacity=".16"/><path d="M29 26h42v6H29z" fill="#1c0b09"/><path d="M18 31q32 8 64 0 2 6-6 7-26 5-52 0-8-1-6-7z" fill="${o.white?'#f3e8e5':suit}"/></svg>`;
+const hue=i=>HUES[Math.max(0,g.players.findIndex(p=>p.i===i))%HUES.length];
+const face=p=>fig(hue(p.i));
+const poster=`<div class="poster"><svg viewBox="0 0 400 380" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><rect width="400" height="380" fill="#8f1610"/><circle cx="200" cy="190" r="165" fill="#e8483a"/><circle cx="200" cy="190" r="126" fill="#f26a58"/>
+<g fill="#5c0c08"><path d="M-10 380c0-70 25-92 70-92s70 22 70 92z"/><ellipse cx="60" cy="252" rx="28" ry="34"/><path d="M29 236c0-30 10-44 31-44s31 14 31 44zM12 232q48 12 96 0 3 10-10 12-38 7-76 0-13-2-10-12z"/><path d="M270 380c0-70 25-92 70-92s70 22 70 92z"/><ellipse cx="340" cy="252" rx="28" ry="34"/><path d="M309 236c0-30 10-44 31-44s31 14 31 44zM292 232q48 12 96 0 3 10-10 12-38 7-76 0-13-2-10-12z"/></g>
+<path d="M76 380c0-92 42-126 124-126s124 34 124 126z" fill="#fff"/><path d="M250 260c50 14 74 50 74 120h-60z" fill="#e4d3cf"/><path d="M164 254l36 96 36-96-36-14z" fill="#f1e6e3"/><path d="M164 254l-22 30 58 90zM236 254l22 30-58 90z" fill="#fff" stroke="#d9c4bf" stroke-width="2"/><path d="M188 268h24l-6 17 9 62-15 20-15-20 9-62z" fill="#1c0b09"/>
+<ellipse cx="200" cy="184" rx="57" ry="70" fill="#fff"/><path d="M222 118c24 14 35 38 35 66 0 40-24 70-57 70 26-24 38-84 22-136z" fill="#e4d3cf"/>
+<path d="M136 138c0-62 22-92 64-92s64 30 64 92z" fill="#fff"/><path d="M226 52c26 14 38 44 38 86h-32z" fill="#e4d3cf"/><path d="M136 116h128v22H136z" fill="#1c0b09"/><path d="M98 132q102 26 204 0 7 20-20 25-82 15-164 0-27-5-20-25z" fill="#fff"/><path d="M118 157q82 15 164 0-20 14-82 14t-82-14z" fill="#d9c4bf"/></svg></div>`;
+const btn=(a,t,v='',c='',x='')=>`<button data-a="${a}" data-v="${esc(v)}" class="${c}" ${x}>${t}</button>`;
+const person=(p,note='',c='',a='',v='')=>a?`<button class="who ${c}" data-a="${a}" data-v="${esc(v)}">${face(p)}${esc(p.n)}<small>${note}</small></button>`:`<div class="who ${c}">${face(p)}${esc(p.n)}<small>${note}</small></div>`;
+const clues=()=>[...g.clues].reverse().filter(r=>r.c.length).map(r=>`<section><h3>${esc(r.l)}</h3><div class="list">${r.c.map(([i,x])=>`<div><b>${esc(P(i)?.n)}</b><span>${x?esc(x):'<span class="soft">said out loud</span>'}</span></div>`).join('')}</div></section>`).join('');
+const waitFor=ids=>ids.length?`<p class="soft">Waiting for ${esc(names(ids.map(i=>P(i)?.n)))}.</p>`:'';
+const hostSkip=t=>hosting?btn('skip',t,'','text'):'';
+const secret=p=>p.r==='w'?`${fig('#fff',{white:1}).replace('<svg','<svg style="background:#c4261d;border-radius:50%"')}<div class="word">You are Mr. White</div><p>You have no word. Listen, blend in and work out what the others are talking about.</p>`:`<p>${esc(p.n)}, your word is</p><div class="word">${esc(p.r==='u'?g.wu:g.wc)}</div><p>Your word might differ from everyone else’s. Never say it out loud.</p>`;
+function peekBar(){
+  const m=mine().filter(p=>p.a);if(!m.length)return '';
+  if(peek&&P(peek)?.d===dev)return `<div class="card">${secret(P(peek))}${btn('hide','Hide')}</div>`;
+  return `<div class="row">${m.map(p=>btn('peek',m.length>1?`${esc(p.n)}’s word`:'Check my word',p.i,'line')).join('')}</div>`;
+}
+const RULES=`<h2>How to play</h2><ol><li><b>Get a word.</b> Civilians all share one word. Undercovers get a slightly different word and aren’t told so. Mr. White gets no word.</li><li><b>Give a clue.</b> In turn, describe your word in a word or short phrase. Mr. White has to bluff.</li><li><b>Discuss and vote.</b> Everyone still in the game votes. The player with the most votes is out and their role is shown.</li><li><b>Mr. White’s last chance.</b> If Mr. White is voted out, they get one guess at the civilians’ word. A right guess wins the game on the spot.</li><li><b>Keep going</b> until one side wins. Civilians win when every Undercover and Mr. White is out. Undercovers and Mr. White win when only one civilian is left.</li></ol><h3>Points for the winners</h3><p>Civilian 2, Mr. White 6, Undercover 10.</p><h3>Ties</h3><p>Tied players each give one more clue and the others vote again. If it’s still a tie, nobody goes out and a new round starts.</p><h3>House rule</h3><p>Mr. White is never picked to give the first clue.</p>`;
+
+const netNote=n=>!code?'Got a link or a code from the host? Open the link, or type the code here.':n?'':roomState==='on'?`Looking for game ${esc(code)}. The host needs to have it open on their phone.`:`Connecting to game ${esc(code)}…`;
+let qrFor='',qrSvg='';
+function qr(){
+  if(qrFor!==code){const q=window.qrcode(0,'M');q.addData(link());q.make();qrFor=code;qrSvg=q.createSvgTag({cellSize:4,margin:0,scalable:true})}
+  return qrSvg;
+}
+const invite=()=>`<div class="card invite"><div class="qr" role="img" aria-label="QR code that opens this game">${qr()}</div><p>Scan to join, or type the code</p><div class="word">${esc(code)}</div>${btn('share',copied?'Link copied':navigator.share?'Send the link':'Copy the link')}</div>`;
+function screen(ds){
+  if(view==='rules')return RULES+btn('back','Back','','main');
+  if(!me.game){
+    const codeForm=NET?`<form class="row"><input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code" placeholder="Game code">${btn('code','Find game')}</form>${view==='badcode'?'<p class="note" role="alert">A game code has 6 letters or numbers.</p>':''}`:'';
+    const open=[...ds].filter(([d,o])=>o.g&&typeof o.g==='object'&&o.g.id===o.game&&Array.isArray(o.g.players));
+    return poster+`<div class="stack" style="gap:18px"><h1>Mr. White</h1><p>Everyone gets a secret word, except one. Give clues, spot the bluffer, vote them out.</p>
+    ${view==='closed'?'<p class="note" role="status">The host closed that game.</p>':''}
+    <label>Your name<input id="name" maxlength="14" autocomplete="off" placeholder="What your friends call you"></label>
+    ${view==='needname'?'<p class="note" role="alert">Type your name first.</p>':''}
+    ${open.map(([d,o])=>btn('join',`Join ${esc(o.g.by)}’s game`,d+' '+o.game,'main')).join('')}
+    ${btn('host',open.length?'Host another game':'Host a game','',open.length?'line':'main')}
+    <p class="soft">${NET?netNote(open.length):roomState==='on'?(open.length?'':'To join a friend, wait here. Their game shows up as soon as they host it.'):roomState==='wait'?'Connecting to other phones…':'Live play isn’t available here. Sign in to Claude and open the link you were invited to. You can still host and pass this phone around.'}</p>${open.length?'':codeForm}
+    <div>${btn('rules','How to play','','text')}</div></div>`;
+  }
+  const foot=`<div class="foot">${confirmEnd?`<div class="note stack" style="width:100%"><p>${hosting?'Close the game for everyone?':'Leave this game?'}</p><div class="row">${btn('quit',hosting?'Close game':'Leave','','line')}${btn('stay','Keep playing','','line')}</div></div>`:btn('rules','How to play','','text')+btn('ask',hosting?'Close game':'Leave','','text')}</div>`;
+  const lost=!hosting&&(!ds.has(hostDev))&&Date.now()-hostSeen>4000?`<p class="note" role="status">Waiting for the host’s phone to come back. The host needs to keep this page open.</p>`:NET&&roomState==='wait'?`<p class="note" role="status">Connecting to the other phones…</p>`:hosting&&roomState==='off'?`<p class="note">Live play isn’t available here, so pass this phone around.</p>`:'';
+  if(!g)return lost+'<h2>Joining…</h2>'+foot;
+  return lost+play()+foot;
+}
+function play(){
+  const m=mine();
+  if(g.ph!=='lobby'&&!m.length)return `<h2>A game is under way</h2><p>You’ll be in the next one. Stay on this page.</p>${g.ph==='end'?'':`<div class="people">${g.players.map(p=>person(p,p.a?'':'out',p.a?'':'out')).join('')}</div>`}`;
+  if(g.ph==='lobby'){
+    const n=g.players.length,ok=n>=3,st=(k,t)=>`<div class="step"><span>${t}</span>${btn('set','−',k+' -1','',`aria-label="Fewer: ${t}"`)}<b>${g[k]}</b>${btn('set','+',k+' 1','',`aria-label="More: ${t}"`)}</div>`;
+    return `<h2>${esc(g.by)}’s game</h2><p>${hosting?(NET?'Friends scan this code or open your link. No account needed.':'Friends open this same page on their phones and tap “Join”.'):'You’re in. The host starts the game.'}</p>
+    ${NET&&code&&hosting?invite():''}
+    <div class="people">${g.players.map(p=>(p.d===dev&&me.players[0]?.i!==p.i)||(hosting&&p.d!==dev)?person(p,'remove','x','drop',p.i):person(p,(p.d===dev?'you':'')+(p.s?` ${p.s} pts`:''))).join('')}</div>
+    <form class="row"><input id="extra" maxlength="14" autocomplete="off" aria-label="Add a player without a phone" placeholder="Friend without phone">${btn('add','Add')}</form>
+    ${hosting?`${ok?`<div class="stack">${st('u','Undercover')}${st('w','Mr. White')}<div class="step"><span>Civilians</span><i></i><b>${n-g.u-g.w}</b></div></div>`:''}${btn('start',ok?'Deal the words':`${3-n} more player${n===2?'':'s'} needed`,'','main',ok?'':'disabled')}`:''}`;
+  }
+  if(g.ph==='word'){
+    const p=m.find(p=>me.in.ack?.[p.i]!==g.no);
+    if(p)return peek===p.i?`<div class="card">${secret(p)}${btn('ack','Got it, hide it',p.i)}</div>`
+      :`<h2>${m.length>1?`Hand the phone to ${esc(p.n)}`:'Your secret is ready'}</h2><div class="card"><div style="width:130px">${face(p)}</div><p>Make sure nobody else can see the screen.</p>${btn('peek',m.length>1?`I’m ${esc(p.n)}, show me`:'Show my word',p.i)}</div>`;
+    return `<h2>Memorise it</h2>${waitFor(g.players.filter(p=>!g.ok.includes(p.i)).map(p=>p.i))}${hostSkip('Start without them')}${peekBar()}`;
+  }
+  if(g.ph==='clue'){
+    const c=P(g.q[g.t]);if(!c)return '';const my=c.d===dev&&me.in.clue?.[c.i]?.[0]!==key();
+    return `<h2>${my?(m.length>1?`${esc(c.n)}, give a clue`:'Your turn, give a clue'):`${esc(c.n)} is giving a clue`}</h2>
+    ${g.tie?`<p class="note">It’s a tie between ${esc(names(g.cand.map(i=>P(i)?.n)))}. One more clue each, then a new vote.</p>`:''}
+    ${my?`<form class="stack"><input id="clue" maxlength="40" autocomplete="off" aria-label="Your clue" placeholder="Type it, or just say it out loud">${btn('clue','Done, next player',c.i,'main')}</form>`:hostSkip(`Skip ${esc(c.n)}`)}
+    <div class="people">${g.q.map((i,k)=>person(P(i),k<g.t?'done':k===g.t?'now':'',k===g.t?'now':'')).join('')}</div>${peekBar()}${clues()}`;
+  }
+  if(g.ph==='vote'){
+    const vs=voters(),p=m.find(p=>vs.includes(p.i)&&me.in.vote?.[p.i]?.[0]!==key());
+    return `<h2>${p?(m.length>1?`${esc(p.n)}, who is it?`:'Who is it?'):'The votes are coming in'}</h2>
+    ${p?`<p>Talk it over, then tap the player you want out. Votes stay hidden until everyone has voted.</p><div class="people">${g.cand.filter(i=>i!==p.i).map(i=>person(P(i),'','','vote',p.i+' '+i)).join('')}</div>`:waitFor(vs.filter(i=>!g.ok.includes(i)))+hostSkip('Count the votes now')}
+    ${peekBar()}${clues()}`;
+  }
+  const o=P(g.out);
+  const tally=()=>{const e=Object.entries(g.votes||{});return e.length?`<section><h3>Who voted for whom</h3><div class="list">${e.map(([a,b])=>`<div><b>${esc(P(a)?.n)}</b><span>${esc(P(b)?.n)}</span></div>`).join('')}</div></section>`:''};
+  if(g.ph==='guess'){
+    const my=o.d===dev;
+    return `<div class="card">${fig('#fff',{white:1}).replace('<svg','<svg style="background:#c4261d;border-radius:50%"')}<div class="word">${esc(o.n)} was Mr. White</div><p>One guess at the civilians’ word. If it’s right, Mr. White wins.</p></div>
+    ${my?`<form class="stack"><input id="guess" maxlength="40" autocomplete="off" aria-label="Your guess" placeholder="The word is…">${btn('guess','Lock in my guess',o.i,'main')}</form>`:waitFor([o.i])+hostSkip('Skip the guess')}${tally()}${clues()}`;
+  }
+  if(g.ph==='reveal'&&!g.win){
+    return `<div class="card">${o?(o.r==='w'?fig('#fff',{white:1}).replace('<svg','<svg style="background:#c4261d;border-radius:50%"'):face(o)):''}<div class="word">${o?`${esc(o.n)} is out`:'Nobody is out'}</div><p>${o?(o.r==='w'?`Mr. White ${g.guess?.[0]?`guessed “${esc(g.guess[0])}”. Wrong!`:'made no guess.'}`:`They were ${o.r==='u'?'an Undercover':'a Civilian'}.`):'The vote didn’t settle it.'}</p></div>
+    ${hosting?btn('next','Next round','','main'):'<p class="soft">The host starts the next round.</p>'}${tally()}<div class="people">${g.players.map(p=>person(p,p.a?'':ROLE[p.r],p.a?'':'out')).join('')}</div>`;
+  }
+  const T={c:'Civilians win',w:`${o?esc(o.n)+' wins':'Mr. White wins'}`,i:g.players.some(p=>p.r==='u')?(g.players.some(p=>p.r==='w')?'Undercover and Mr. White win':'Undercover wins'):'Mr. White wins'}[g.win];
+  return `<h2>${T}</h2><p>${o?`${esc(o.n)} was voted out and was ${{c:'a Civilian',u:'an Undercover',w:'Mr. White'}[o.r]}. `:''}${g.guess?(g.guess[1]?`They guessed the word: “${esc(g.guess[0])}”.`:g.guess[0]?`Their guess was “${esc(g.guess[0])}”.`:''):''}</p>
+  <div class="card"><p>The civilians’ word</p><div class="word">${esc(g.wc)}</div>${g.players.some(p=>p.r==='u')?`<p>The Undercover word was <b>${esc(g.wu)}</b>.</p>`:''}</div>
+  ${hosting?btn('again','Play again','','main'):'<p class="soft">The host starts the next game.</p>'}
+  <section><h3>Score</h3><div class="list">${[...g.players].sort((a,b)=>b.s-a.s).map(p=>`<div><b>${esc(p.n)}</b><span>${ROLE[p.r]}</span><span style="flex:none">${p.g?`+${+p.g} `:''}<b>${+p.s}</b></span></div>`).join('')}</div></section>${tally()}`;
+}
+
+/* ---------- patch the page in place, so typing is never interrupted ---------- */
+function morph(a,b){
+  const x=[...a.childNodes],y=[...b.childNodes];
+  y.forEach((n,i)=>{const o=x[i];
+    if(!o)a.append(n);
+    else if(o.nodeType!==n.nodeType||o.nodeName!==n.nodeName||(o.id||'')!==(n.id||''))o.replaceWith(n);
+    else if(o.nodeType===3){if(o.data!==n.data)o.data=n.data}
+    else if(o.nodeType===1&&!o.isEqualNode(n)){
+      for(const t of [...o.attributes])if(!n.hasAttribute(t.name))o.removeAttribute(t.name);
+      for(const t of n.attributes)if(o.getAttribute(t.name)!==t.value)o.setAttribute(t.name,t.value);
+      morph(o,n)}
+  });
+  x.slice(y.length).forEach(n=>n.remove());
+}
+let lastHtml='',lastStage='';
+function render(ds=devices()){
+  let h;try{h=screen(ds)}catch(e){console.error(e);h='<h2>Something went wrong</h2><p>That game sent data this page can’t read.</p>'+btn('quit','Back to start','','main')}
+  if(h===lastHtml)return;lastHtml=h;
+  app.className=me.game||view==='rules'?'':'home';
+  const t=document.createElement('main');t.innerHTML=h;morph(app,t);
+  for(const i of app.querySelectorAll('input'))if(!i.dataset.f){i.dataset.f=1;i.value=draft[i.id]??(i.id==='name'?load('name',''):'')}
+  const s=[g?.ph,g?.no,g?.rd,g?.tie,view].join();if(s!==lastStage){lastStage=s;scrollTo(0,0)}
+}
+let turn=0;
+async function go(c){                      // website: connect to one game's code
+  const t=++turn;code=c;room?.close?.();room=null;roomState='wait';lastSent='';known.clear();
+  history.replaceState(null,'','#'+c);persist();render();
+  let r;try{r=await NET.open(c)}catch(e){console.error(e);if(t===turn){roomState='off';render()}return}
+  if(t!==turn){r.close();return}
+  room=r;
+  r.onPeers(()=>sync());
+  r.onConnection(on=>{roomState=on?'on':'wait';if(on)hostSeen=Date.now();render()});
+  publish();sync();
+}
+sync();
+setInterval(sync,2000);
+if(NET){
+  const h=cleanCode(location.hash);
+  if(me.game&&(!savedCode||(h&&h!==savedCode)))leave();
+  const c=h.length===6?h:me.game?savedCode:null;
+  if(c)go(c);else sync();
+  addEventListener('hashchange',()=>{const n=cleanCode(location.hash);if(n.length===6&&n!==code)location.reload()});
+}else(async()=>{
+  try{room=await window.claude?.use?.('room')??null}catch{room=null}
+  if(!room){roomState='off';sync();return}
+  roomState='on';
+  const dead=()=>{room=null;roomState='off';lastSent='';sync()};
+  room.onPeers(()=>sync(),dead);
+  room.onConnection(c=>{if(c){lastSent='';publish()}});
+  publish();sync();
+})();
+}
+</script></body></html>
