@@ -1,9 +1,10 @@
 // Live connection between phones, with no accounts and no server of our own.
 // Every phone sends its own state, encrypted with a key made from the game code,
-// through two free public MQTT relays at once, so one of them can be down.
+// through a free public MQTT relay. List more than one below and it uses them all at once,
+// so one can be down.
 // Offers the same calls as the Claude artifact "room": peers, presence, onPeers, onConnection.
 window.mwNet = (() => {
-  const RELAYS = window.MW_RELAYS || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  const RELAYS = window.MW_RELAYS || ['wss://broker.emqx.io:8084/mqtt'];
   const BEAT = 5000, GONE = 25000;
   const peer = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   const enc = new TextEncoder(), dec = new TextDecoder();
