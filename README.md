@@ -2,6 +2,8 @@
 
 A live party word game for 3 to 12 phones. One person hosts, and friends join with a link, QR code or 6-character code. No account needed.
 
+Play: https://denluc.github.io/mr-white/
+
 - `index.html`: the game, its rules and screens
 - `words.js`: 532 word pairs by topic. Add your own by editing this file
 - `net.js`: the live connection between phones
